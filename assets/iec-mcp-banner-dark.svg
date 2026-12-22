@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320">
+  <rect x="0.5" y="0.5" width="1279" height="319" rx="18" fill="#14181E" stroke="#2A323D" stroke-width="1"/>
+  <g transform="translate(88 94)">
+    <rect x="0" y="0" width="132" height="132" rx="28" fill="#1D242E" stroke="#2F3B4A" stroke-width="1.5"/>
+    <path d="M74 26L40 72H65L58 106L92 60H67L74 26Z" fill="#F5A524"/>
+  </g>
+  <g fill="#F3F5F8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', Arial, sans-serif">
+    <text x="264" y="156" font-size="68" font-weight="600" letter-spacing="-0.5">iec-mcp</text>
+    <text x="266" y="206" font-size="24" font-weight="400" fill="#9AA6B5" letter-spacing="0">Smart-meter CLI &amp; MCP</text>
+  </g>
+  <g transform="translate(960 104)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M0 96H48L68 62L92 96L120 28L148 80L174 48L204 96H224" stroke="#F5A524" stroke-width="4"/>
+    <circle cx="120" cy="28" r="5" fill="#F5A524"/>
+  </g>
+</svg>

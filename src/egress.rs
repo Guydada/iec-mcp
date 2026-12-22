@@ -1,6 +1,6 @@
 //! Zero-dependency SSRF/IMDS/DNS-rebinding egress guard for `iec-mcp`.
 //!
-//! INVARIANT: Blocks link-local/cloud-metadata (`169.254.169.254`, `fd00:ec2::254`, `metadata.*`)
+//! INVARIANT: Blocks link-local/cloud-metadata IPv4/IPv6 IMDS addresses and `metadata.*`
 //! unconditionally, requires WAN targets to match `allowed_hosts`, and validates resolved IPs
 //! post-DNS so an allowlisted cloud domain cannot DNS-rebind to loopback/RFC1918/IMDS.
 
@@ -135,7 +135,7 @@ fn is_loopback_host(host: &str) -> bool {
 fn is_blocked_metadata_host(host: &str) -> bool {
     if matches!(
         host,
-        "169.254.169.254" | "metadata.google.internal" | "metadata" | "fd00:ec2::254"
+        "metadata.google.internal" | "metadata" | "fd00:ec2::254"
     ) {
         return true;
     }

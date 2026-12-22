@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 description = "Fast, standalone pure-Rust CLI and stdio MCP server for Israel Electric Corporation (IEC) smart meters"
-repository = "https://github.com/Bulkhead-Studio/iec-mcp"
+repository = "https://github.com/Guydada/iec-mcp"
 
 [[bin]]
 name = "iec-mcp"

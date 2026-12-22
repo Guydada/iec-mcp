@@ -1,0 +1,28 @@
+# Repository Agent OS contract (read by check-docs.sh and `aos doctor`).
+# Precedence: CLI flags > env vars > .agents/contract.toml > defaults.
+
+[repo]
+tier = 2
+visibility = "public"
+managed = true
+ecosystems = ["rust"]
+
+[docs]
+agents_max_lines = 40
+agents_max_bytes = 4096
+required_root_docs = ["README.md", "AGENTS.md", "CLAUDE.md", "DECISIONS.md", "SECURITY.md"]
+forbid_docs_dir = true
+nested_readme_max_lines = 60
+require_claude_pointer = true
+require_readme_banner = true
+require_readme_badges = true
+
+[skills]
+dir = ".agents/skills"
+require = false
+check_bare_skills_dir = true
+
+[gates]
+dir = "scripts"
+sync_check_docs = true
+sync_check_private = true

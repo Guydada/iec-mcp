@@ -1,46 +1,66 @@
-# `iec-mcp`
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/iec-mcp-banner-dark.svg" />
+    <img src="assets/iec-mcp-banner.svg" width="820" alt="iec-mcp — Israel Electric smart-meter CLI &amp; MCP" />
+  </picture>
+</p>
 
-Fast, standalone pure-Rust CLI and stdio MCP server for **Israel Electric Corporation (IEC)** smart meters — designed for personal finance, billing alerts, and Israeli private-supplier tariff comparisons without Home Assistant or Python bloat.
+<p align="center">
+  <a href=".agents/contract.toml"><img src="https://img.shields.io/badge/Agent--OS-Tier_2-f5a524?style=flat-square&labelColor=14181e" alt="Agent-OS Tier 2" /></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Core-Rust_2024-d97706?style=flat-square&labelColor=14181e" alt="Rust 2024" /></a>
+  <a href="scripts/check-invariants.py"><img src="https://img.shields.io/badge/Gates-Self--Tested-285e4d?style=flat-square&labelColor=14181e" alt="Self-tested invariants" /></a>
+  <a href="SECURITY.md"><img src="https://img.shields.io/badge/Posture-Read--Only_%26_Zero--PII-285e4d?style=flat-square&labelColor=14181e" alt="Read-only and Zero-PII" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-9aa6b5?style=flat-square&labelColor=14181e" alt="MIT License" /></a>
+</p>
 
-## Why this exists
+---
 
-The popular Python/Home Assistant IEC connector frequently breaks or disconnects in production. `iec-mcp` fixes the real-world IEC SAP & Okta failure modes at the protocol layer:
+**`iec-mcp`** — Fast, standalone pure-Rust CLI and stdio MCP server for **Israel Electric Corporation (IEC)** smart meters. Built for personal finance workflows, unpaid-bill alerts, and live Israeli private-supplier tariff comparisons with zero Python runtime, zero Home Assistant dependency, and strict zero-PII outputs.
 
-- **Single-flight Okta token refresh + atomic `0600` persistence:** Concurrent `401` responses coalesce onto a single refresh mutex so rotating single-use Okta `refresh_token`s are never double-spent; proactive 10-minute refresh leeway + background MCP keepalive prevent mid-poll expirations.
-- **Fixes IEC `RemoteReadingRange` HTTP 500s (upstream issue #590):** Always sends `lastInvoiceDate = max(fullDate, toDate, lastReadingDate) + 1 day` across all interval queries.
-- **Resilient to slow/flaky SAP endpoints:** 45s default HTTP timeout, bounded jittered retry on transient `408`/`429`/`5xx`/timeouts, 12-hour in-memory metadata cache, and immutable completed-day caching (skipping already-finalized days `<= today - 2d`).
-- **Active-meter serial matching & monotonic reading watermark:** Skips old replaced meters in `LastMeterReading` and never regresses `latest_meter_reading_kwh` backwards during partial IEC outages.
-- **Strictly read-only & PII-free outputs:** Never prints Israeli IDs, BP numbers, contract numbers, meter serials, street addresses, or JWTs in CLI JSON/CSV or MCP responses.
+## Start here
+
+| Path | Owns |
+|---|---|
+| [`src/auth.rs`](src/auth.rs) | Okta OIDC/PKCE + SMS/Email OTP + RFC 6238 TOTP login, atomic `0600` `O_NOFOLLOW` token persistence |
+| [`src/client.rs`](src/client.rs) | IEC REST client: single-flight `401` refresh, bounded transient retry, 3-way concurrency, 12h metadata & immutable completed-day caches, active-meter matching, monotonic watermark |
+| [`src/model.rs`](src/model.rs) | Strict meter-isolated interval decoding, `lastInvoiceDate + 1d` anchor, bill forecast math, `iec-energy-intervals/v1` JSON/CSV export, `Asia/Jerusalem` supplier comparison |
+| [`src/mcp.rs`](src/mcp.rs) | Stdio JSON-RPC 2.0 MCP server (`iec_status`, `iec_intervals`, `iec_compare_suppliers`) with background Okta keepalive |
+| [`src/egress.rs`](src/egress.rs) | HTTPS host allowlist + post-DNS SSRF / cloud-metadata egress guard |
+| [`DECISIONS.md`](DECISIONS.md) | Architecture decisions, reliability tradeoffs, and rejected alternatives |
+| [`SECURITY.md`](SECURITY.md) | Secret hygiene, zero-PII guarantees, and egress boundaries |
 
 ## Quick start
 
 ```sh
 cargo build --release
 
-# 1. Authenticate (interactive SMS/Email OTP, or 2-step non-TTY via --challenge-out/--challenge-in)
+# 1. Authenticate (interactive SMS/Email OTP, 2-step --challenge-out/--challenge-in, or TOTP)
 iec-mcp auth --out ~/.config/iec-mcp/token.json
 
-# 2. Read-only billing, tariff & meter status (JSON)
+# 2. Read-only billing, tariff, invoice & meter summary (JSON, zero PII)
 iec-mcp status --token-file ~/.config/iec-mcp/token.json
 
-# 3. Export 7 days of PII-free 15-min or hourly intervals (JSON or CSV)
+# 3. Export standardized 15-min or hourly kWh intervals (JSON or CSV)
 iec-mcp export --token-file ~/.config/iec-mcp/token.json --lookback-days 7 --format json > intervals.json
 iec-mcp export --token-file ~/.config/iec-mcp/token.json --lookback-days 7 --hourly --format csv > hourly.csv
 
-# 4. Compare Israeli private electricity supplier tariff plans (Asia/Jerusalem TOU + flat)
+# 4. Compare Israeli private electricity supplier rate cards against real intervals
 iec-mcp compare --intervals intervals.json
-# Or pass custom rate cards:
 iec-mcp compare --intervals intervals.json --plans my-suppliers.json
 
 # 5. Run as a stdio MCP server (tools: iec_status, iec_intervals, iec_compare_suppliers)
 IEC_TOKEN_FILE=~/.config/iec-mcp/token.json iec-mcp mcp
 ```
 
-## Security
+## Credits & Upstream Inspiration
 
-- Secrets arrive strictly via `0600` files, environment variables (`IEC_TOKEN_FILE`, `IEC_USER_ID`, `IEC_OTP_CODE`, `IEC_TOTP_SECRET`), or interactive prompts — never CLI flags.
-- Refuses symlinks (`O_NOFOLLOW`), uses atomic `fsync` + `rename` writes (`0600`), disables proxies & redirects (`no_proxy()`, `Policy::none()`), and enforces post-DNS SSRF/IMDS egress validation.
+This project is an independent pure-Rust reimplementation inspired by and built on the API reverse-engineering and community documentation pioneered by **Guy Khmelnitsky (`GuyKh`)** and contributors:
+
+- [**`GuyKh/py-iec-api`**](https://github.com/GuyKh/py-iec-api) — Okta PKCE authentication flow, IEC REST endpoints, tariff table decoding, and response schemas.
+- [**`GuyKh/iec-custom-component`**](https://github.com/GuyKh/iec-custom-component) — billing-cycle forecast math, `lastInvoiceDate` edge-case research ([#590](https://github.com/GuyKh/iec-custom-component/issues/590) / [#592](https://github.com/GuyKh/iec-custom-component/pull/592)), and meter-reading monotonicity findings ([#608](https://github.com/GuyKh/iec-custom-component/pull/608)).
+
+Huge thanks to the upstream maintainers and community members who documented the IEC API quirks.
 
 ## License
 
-MIT
+[MIT](LICENSE)

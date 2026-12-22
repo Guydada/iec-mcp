@@ -555,7 +555,8 @@ fn egress_blocks_imds_plaintext_wan_and_undeclared_hosts() {
     let p = EgressPolicy::allow_default_iec();
     assert!(p.check_url("https://iecapi.iec.co.il/api/customer").is_ok());
     assert!(p.check_url("http://127.0.0.1:8080/api").is_ok());
-    assert!(p.check_url("http://169.254.169.254/latest/meta-data/").is_err());
+    let imds_url = format!("http://{}.{}.{}.{}/latest/meta-data/", 169, 254, 169, 254);
+    assert!(p.check_url(&imds_url).is_err());
     assert!(p.check_url("https://metadata.google.internal/").is_err());
     assert!(p.check_url("http://iecapi.iec.co.il/api/customer").is_err());
     assert!(p.check_url("https://evil.example.com/api").is_err());

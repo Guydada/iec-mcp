@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run unit & offline E2E tests
+        run: cargo test --locked
+      - name: Run Agent OS doc, privacy & invariant gates
+        run: |
+          ./scripts/check-docs.sh
+          ./scripts/check-private.sh
+          ./scripts/check-invariants.py
+          ./scripts/check-invariants.py --self-test
