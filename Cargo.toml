@@ -1,0 +1,33 @@
+[package]
+name = "iec-mcp"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Fast, standalone pure-Rust CLI and stdio MCP server for Israel Electric Corporation (IEC) smart meters"
+repository = "https://github.com/Bulkhead-Studio/iec-mcp"
+
+[[bin]]
+name = "iec-mcp"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+chrono-tz = { version = "0.10.4", features = ["serde"] }
+clap = { version = "4.5", features = ["derive", "env"] }
+hmac = "0.12"
+libc = "0.2"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "http2"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+sha1 = "0.10"
+sha2 = "0.10"
+thiserror = "2.0"
+tokio = { version = "1.44", features = ["macros", "rt-multi-thread", "io-std", "io-util", "sync", "signal", "net", "time"] }
+url = "2"
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+tempfile = "3.19"
+tokio = { version = "1.44", features = ["macros", "rt-multi-thread", "net", "process", "time", "io-util"] }
