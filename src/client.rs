@@ -224,8 +224,8 @@ impl ClientCache {
             (Some(p), None) => Some(p),
             (None, None) => None,
         };
-        if let Some(ref b) = best {
-            self.max_meter_reading.insert(key, b.clone());
+        if let Some(b) = best {
+            self.max_meter_reading.insert(key, b);
         }
         best
     }
@@ -812,7 +812,7 @@ impl IecClient {
                 Some((val, dt))
             })
             .collect();
-        parsed.sort_by(|a, b| b.1.cmp(&a.1));
+        parsed.sort_by_key(|a| std::cmp::Reverse(a.1));
         parsed.into_iter().next()
     }
 
@@ -1084,7 +1084,7 @@ impl IecClient {
                 .as_ref()
                 .and_then(InvoiceSummary::remote_reading_last_invoice_date)
                 .unwrap_or_else(|| NaiveDate::from_ymd_opt(2000, 1, 1).unwrap());
-            let resolution = if matches!(selector.resolution, 1 | 2 | 3) {
+            let resolution = if matches!(selector.resolution, 1..=3) {
                 selector.resolution
             } else {
                 1

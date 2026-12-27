@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# aos-gate-sha: 33339552afab
+# aos-gate-sha: 2b519eb19558
 # SPDX-License-Identifier: MIT
 # Canonical Agent-OS documentation, Markdown hygiene, and skill-discovery gate.
 # Standalone (zero external dependencies beyond Python 3 stdlib); supports optional
@@ -24,6 +24,8 @@ Flags:
 Environment variables (override .agents/contract.toml; empty/unset uses contract or default):
   AGENTS_MAX_LINES=120              Max allowed lines in AGENTS.md
   AGENTS_MAX_BYTES=0                Optional max bytes in AGENTS.md (0 = disabled)
+  DECISIONS_MAX_BYTES=0             Optional max bytes in DECISIONS.md (0 = disabled)
+  GOD_FILE_MAX_LINES=0              Optional god-file diff ratchet line cap (0 = disabled)
   FORBID_DOCS_DIR=1                 1 = ban shadow doc dirs; 0 = allow docs/
   FORBID_SHADOW_DIRS="docs specs notes"
                                     Case-insensitive root directories to ban
@@ -128,11 +130,16 @@ FORBIDDEN_NESTED_HEADING_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 
+GOD_FILE_EXTS = frozenset({".rs", ".swift", ".py", ".ts", ".tsx", ".js", ".mjs", ".go", ".zig"})
+GOD_FILE_SKIP_PARTS = frozenset({"third_party", "vendor", "node_modules", "target", ".build", ".venv", "dist", "out"})
+
 DEFAULTS: dict[str, Any] = {
     "repo_mode": "standalone",
     "upstream_ref": "upstream/main",
     "agents_max_lines": 120,
     "agents_max_bytes": 0,
+    "decisions_max_bytes": 0,
+    "god_file_max_lines": 0,
     "forbid_docs_dir": True,
     "forbid_shadow_dirs": ["docs", "specs", "notes"],
     "allow_shadow_dirs": [],
@@ -179,6 +186,10 @@ def load_contract(root: pathlib.Path) -> dict[str, Any]:
                 cfg["require_skills"] = bool(skills_cfg["require"])
             if "check_bare_skills_dir" in skills_cfg:
                 cfg["check_bare_skills_dir"] = bool(skills_cfg["check_bare_skills_dir"])
+        gates_cfg = data.get("gates", {})
+        if isinstance(gates_cfg, dict):
+            if "god_file_max_lines" in gates_cfg:
+                cfg["god_file_max_lines"] = int(gates_cfg["god_file_max_lines"])
 
     # Env overrides win over contract.toml (strict CLI > env > repo-config > defaults).
     if os.environ.get("REPO_MODE"):
@@ -199,6 +210,8 @@ def load_contract(root: pathlib.Path) -> dict[str, Any]:
 
     env_int("AGENTS_MAX_LINES", "agents_max_lines")
     env_int("AGENTS_MAX_BYTES", "agents_max_bytes")
+    env_int("DECISIONS_MAX_BYTES", "decisions_max_bytes")
+    env_int("GOD_FILE_MAX_LINES", "god_file_max_lines")
     env_bool("FORBID_DOCS_DIR", "forbid_docs_dir")
     env_list("FORBID_SHADOW_DIRS", "forbid_shadow_dirs")
     env_list("ALLOW_SHADOW_DIRS", "allow_shadow_dirs")
@@ -268,6 +281,143 @@ def classify_markdown(root: pathlib.Path, md_files: list[pathlib.Path], skills_d
         else:
             buckets["other_md"].append(rel)
     return buckets
+
+
+def _is_git_ignored(root: pathlib.Path, rel_path: str) -> bool:
+    if not (root / ".git").exists():
+        return False
+    res = subprocess.run(
+        ["git", "-C", str(root), "check-ignore", "-q", rel_path],
+        capture_output=True,
+        check=False,
+    )
+    return res.returncode == 0
+
+
+def _parse_numstat_z(raw: bytes) -> list[tuple[int, int, str, str]]:
+    tokens = raw.split(b"\x00")
+    entries: list[tuple[int, int, str, str]] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if not tok:
+            i += 1
+            continue
+        parts = tok.decode("utf-8", errors="replace").split("\t", 2)
+        if len(parts) < 3:
+            i += 1
+            continue
+        add_s, del_s, path_s = parts
+        if path_s == "":
+            if i + 2 < len(tokens):
+                old_p = tokens[i + 1].decode("utf-8", errors="replace")
+                new_p = tokens[i + 2].decode("utf-8", errors="replace")
+                i += 3
+            else:
+                break
+        else:
+            old_p = path_s
+            new_p = path_s
+            i += 1
+        if add_s == "-" or del_s == "-":
+            continue
+        try:
+            entries.append((int(add_s), int(del_s), old_p, new_p))
+        except ValueError:
+            continue
+    return entries
+
+
+def _git_blob_lines(root: pathlib.Path, rev: str, rel_path: str) -> int:
+    spec = f":{rel_path}" if rev == "" else f"{rev}:{rel_path}"
+    res = subprocess.run(["git", "-C", str(root), "show", spec], capture_output=True, check=False)
+    if res.returncode != 0:
+        return 0
+    return len(res.stdout.splitlines())
+
+
+def check_god_file_ratchet(
+    root: pathlib.Path,
+    max_lines: int,
+    *,
+    only_files: set[str] | None = None,
+) -> list[str]:
+    if max_lines <= 0:
+        return []
+    if subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
+        capture_output=True,
+        check=False,
+    ).returncode != 0:
+        return []
+    if subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--verify", "HEAD"],
+        capture_output=True,
+        check=False,
+    ).returncode != 0:
+        return []
+
+    staged_res = subprocess.run(
+        ["git", "-C", str(root), "diff", "--cached", "-M", "--numstat", "-z", "HEAD"],
+        capture_output=True,
+        check=False,
+    )
+    wt_res = subprocess.run(
+        ["git", "-C", str(root), "diff", "-M", "--numstat", "-z", "HEAD"],
+        capture_output=True,
+        check=False,
+    )
+    staged_entries = _parse_numstat_z(staged_res.stdout) if (staged_res.returncode == 0 and staged_res.stdout) else []
+    wt_entries = _parse_numstat_z(wt_res.stdout) if (wt_res.returncode == 0 and wt_res.stdout) else []
+
+    batches: list[tuple[str, str, str | None, list[tuple[int, int, str, str]]]] = []
+    if staged_entries or wt_entries:
+        if staged_entries:
+            batches.append(("staged", "HEAD", "", staged_entries))
+        if wt_entries:
+            batches.append(("working-tree", "HEAD", None, wt_entries))
+    else:
+        if subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--verify", "HEAD~1"],
+            capture_output=True,
+            check=False,
+        ).returncode != 0:
+            return []
+        commit_res = subprocess.run(
+            ["git", "-C", str(root), "diff", "-M", "--numstat", "-z", "HEAD~1..HEAD"],
+            capture_output=True,
+            check=False,
+        )
+        if commit_res.returncode != 0 or not commit_res.stdout:
+            return []
+        batches.append(("HEAD~1..HEAD", "HEAD~1", "HEAD", _parse_numstat_z(commit_res.stdout)))
+
+    violations: list[str] = []
+    reported_paths: set[str] = set()
+    for scope, base_rev, cur_rev, entries in batches:
+        for added, deleted, old_path, new_path in entries:
+            if new_path in reported_paths or added <= deleted:
+                continue
+            if only_files is not None and new_path not in only_files:
+                continue
+            p = pathlib.PurePosixPath(new_path)
+            if p.suffix.lower() not in GOD_FILE_EXTS:
+                continue
+            if any(part in GOD_FILE_SKIP_PARTS for part in p.parts):
+                continue
+            base_lines = _git_blob_lines(root, base_rev, old_path)
+            if cur_rev is None:
+                full = root / new_path
+                cur_lines = len(full.read_bytes().splitlines()) if full.is_file() else 0
+            else:
+                cur_lines = _git_blob_lines(root, cur_rev, new_path)
+            if base_lines > max_lines or cur_lines > max_lines:
+                reported_paths.add(new_path)
+                violations.append(
+                    f"{new_path}: god-file diff ratchet ({scope}): {base_lines}L -> {cur_lines}L "
+                    f"(+{added}/-{deleted}, max {max_lines}L) -> extract a deep module via codebase-deepen before adding lines"
+                )
+    return violations
 
 
 def fork_delta_paths(root: pathlib.Path, upstream_ref: str) -> set[str]:
@@ -467,9 +617,38 @@ def check_root(root: pathlib.Path) -> tuple[dict[str, Any], int]:
                     f"{rp.relative_to(root)}: fork rule exceeds byte budget ({len(raw_b)} > {cfg['agents_max_bytes']}B)"
                 )
 
+    decisions_bytes = 0
+    decisions_max_bytes = int(cfg["decisions_max_bytes"])
+    if not is_fork:
+        decisions_path = root / "DECISIONS.md"
+        if decisions_path.is_file():
+            decisions_bytes = len(decisions_path.read_bytes())
+            if decisions_max_bytes > 0 and decisions_bytes > decisions_max_bytes:
+                errors.append(
+                    f"DECISIONS.md exceeds byte budget: {decisions_bytes} > {decisions_max_bytes} bytes -> "
+                    "archive older superseded entries to DECISIONS-ARCHIVE.md so active DECISIONS.md stays lean"
+                )
+    elif delta_files is not None and decisions_max_bytes > 0:
+        for cand in (".agents/DECISIONS.md", "DECISIONS.md"):
+            if cand in delta_files and (root / cand).is_file():
+                d_bytes = len((root / cand).read_bytes())
+                decisions_bytes += d_bytes
+                if d_bytes > decisions_max_bytes:
+                    errors.append(
+                        f"{cand} exceeds byte budget: {d_bytes} > {decisions_max_bytes} bytes -> "
+                        "archive older superseded entries to DECISIONS-ARCHIVE.md"
+                    )
+
+    god_file_max_lines = int(cfg["god_file_max_lines"])
+    if god_file_max_lines > 0:
+        errors.extend(check_god_file_ratchet(root, god_file_max_lines, only_files=delta_files))
+
     skills_dir_rel = str(cfg["skills_dir"])
     skills_dir = root / skills_dir_rel
-    skill_files = sorted(skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else []
+    skill_files = sorted(
+        p for p in skills_dir.glob("*/SKILL.md")
+        if not (p.parent.is_symlink() and _is_git_ignored(root, p.parent.relative_to(root).as_posix()))
+    ) if skills_dir.is_dir() else []
     if is_fork and delta_files is not None:
         skill_files = [p for p in skill_files if p.relative_to(root).as_posix() in delta_files]
     if cfg["require_skills"] and not skill_files:
@@ -873,6 +1052,9 @@ def check_root(root: pathlib.Path) -> tuple[dict[str, Any], int]:
         "agents_lines": agents_lines,
         "agents_bytes": agents_bytes,
         "agents_max_lines": int(cfg["agents_max_lines"]),
+        "decisions_bytes": decisions_bytes,
+        "decisions_max_bytes": decisions_max_bytes,
+        "god_file_max_lines": god_file_max_lines,
         "skills_count": len(skill_files),
         "md_count": len(md_files),
         "broken_links": broken_links,
@@ -1063,7 +1245,7 @@ def run_self_test() -> int:
         (p / "README.md").write_text(
             '![Demo banner](assets/demo-banner.svg)\n\n'
             '[![One](assets/badge-one.svg)](AGENTS.md)\n'
-            '[![Two](assets/badge-two.svg)](https://github.com/Guydada/agent-os)\n\n'
+            '[![Two](assets/badge-two.svg)](https://github.com/Bulkhead-Studio/agent-os)\n\n'
             '## Start here\n\nClean.\n',
             encoding="utf-8",
         )
@@ -1159,13 +1341,105 @@ def run_self_test() -> int:
             "missing local badge SVG file",
         )
 
-        # 22. Backward compatibility: legacy repo without banner/badges passes when flags omitted
+        # 22. Backward compatibility: legacy repo without banner/badges/decisions/god-file passes when omitted
         make_valid(p)
         (p / ".agents/contract.toml").write_text("[repo]\ntier = 2\n[docs]\nagents_max_lines = 40\n", encoding="utf-8")
+        (p / "DECISIONS.md").write_text("# Decisions\n" + ("x" * 25000) + "\n", encoding="utf-8")
         if run_check(p).returncode != 0:
-            failures.append("legacy contract without require_readme_banner/badges failed unexpectedly")
+            failures.append("legacy contract without require_readme_banner/badges/decisions_max_bytes failed unexpectedly")
 
-    payload = {"ok": len(failures) == 0, "controls": 22, "failures": failures}
+        # 23. Active DECISIONS.md size cap: passes under cap, fails over cap naming DECISIONS-ARCHIVE.md
+        make_valid(p)
+        (p / ".agents/contract.toml").write_text(
+            "[repo]\ntier = 2\n[docs]\nagents_max_lines = 40\ndecisions_max_bytes = 200\n",
+            encoding="utf-8",
+        )
+        (p / "DECISIONS.md").write_text("# Decisions\n- Small entry.\n", encoding="utf-8")
+        if run_check(p).returncode != 0:
+            failures.append("DECISIONS.md within decisions_max_bytes failed unexpectedly")
+        (p / "DECISIONS.md").write_text("# Decisions\n" + ("- entry\n" * 40), encoding="utf-8")
+        assert_fails_with(
+            run_check(p),
+            "DECISIONS-ARCHIVE.md",
+            "oversized DECISIONS.md",
+        )
+
+        # 24. God-file diff ratchet: unstaged/staged/HEAD~1..HEAD growth > cap fails naming codebase-deepen;
+        #     net-negative refactor and <= cap edits pass.
+        gf = pathlib.Path(td) / "god-file-test"
+        gf.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "main", str(gf)], check=True)
+        subprocess.run(["git", "-C", str(gf), "config", "user.email", "t@example.com"], check=True)
+        subprocess.run(["git", "-C", str(gf), "config", "user.name", "T"], check=True)
+        (gf / "README.md").write_text("# GF\n", encoding="utf-8")
+        (gf / "AGENTS.md").write_text("# Agents\n", encoding="utf-8")
+        (gf / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+        (gf / ".agents").mkdir()
+        (gf / ".agents/contract.toml").write_text(
+            "[repo]\ntier = 1\n[gates]\ngod_file_max_lines = 2000\n",
+            encoding="utf-8",
+        )
+        big_py = gf / "big.py"
+        small_py = gf / "small.py"
+        big_lines = [f"X_{i} = {i}" for i in range(2005)]
+        big_py.write_text("\n".join(big_lines) + "\n", encoding="utf-8")
+        small_py.write_text("A = 1\nB = 2\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(gf), "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(gf), "commit", "-q", "--no-verify", "-m", "initial"], check=True, capture_output=True)
+
+        # 24a. Net-positive edit to small file (<=2000L) passes
+        small_py.write_text("A = 1\nB = 2\nC = 3\n", encoding="utf-8")
+        if run_check(gf).returncode != 0:
+            failures.append("god-file ratchet false-flagged edit to <=2000L file")
+        small_py.write_text("A = 1\nB = 2\n", encoding="utf-8")
+
+        # 24b. Unstaged net-positive growth to >2000L file fails naming codebase-deepen
+        big_py.write_text("\n".join(big_lines + ["EXTRA_1 = 1", "EXTRA_2 = 2"]) + "\n", encoding="utf-8")
+        assert_fails_with(run_check(gf), "codebase-deepen", "god-file unstaged growth")
+
+        # 24c. Staged net-positive growth to >2000L file fails naming codebase-deepen
+        subprocess.run(["git", "-C", str(gf), "add", "big.py"], check=True)
+        assert_fails_with(run_check(gf), "codebase-deepen", "god-file staged growth")
+
+        # 24d. Net-negative edit (+1/-4) on >2000L file passes
+        shrunk = big_lines[:-4] + ["REFACTORED = 1"]
+        big_py.write_text("\n".join(shrunk) + "\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(gf), "add", "big.py"], check=True)
+        if run_check(gf).returncode != 0:
+            failures.append("god-file ratchet rejected net-negative edit (+1/-4) on >2000L file")
+
+        # 24e. Committed net-positive growth fails when working tree is clean (HEAD~1..HEAD)
+        big_py.write_text("\n".join(big_lines + ["COMMITTED_1 = 1", "COMMITTED_2 = 2"]) + "\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(gf), "add", "big.py"], check=True)
+        subprocess.run(["git", "-C", str(gf), "commit", "-q", "--no-verify", "-m", "grow god file"], check=True, capture_output=True)
+        assert_fails_with(run_check(gf), "codebase-deepen", "god-file clean HEAD~1..HEAD growth")
+
+        # 24f. Committed net-negative refactor passes when working tree is clean (HEAD~1..HEAD)
+        big_py.write_text("\n".join(big_lines[:-3] + ["CLEAN = 1"]) + "\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(gf), "add", "big.py"], check=True)
+        subprocess.run(["git", "-C", str(gf), "commit", "-q", "--no-verify", "-m", "shrink god file"], check=True, capture_output=True)
+        if run_check(gf).returncode != 0:
+            failures.append("god-file ratchet rejected clean HEAD~1..HEAD net-negative commit")
+
+        # 24g. Pure `git mv` of >2000L file passes even when `diff.renames=false`
+        subprocess.run(["git", "-C", str(gf), "config", "diff.renames", "false"], check=True)
+        subprocess.run(["git", "-C", str(gf), "mv", "big.py", "moved_big.py"], check=True)
+        if run_check(gf).returncode != 0:
+            failures.append("god-file ratchet false-flagged staged pure git mv under diff.renames=false")
+        subprocess.run(["git", "-C", str(gf), "commit", "-q", "--no-verify", "-m", "rename god file"], check=True, capture_output=True)
+        if run_check(gf).returncode != 0:
+            failures.append("god-file ratchet false-flagged committed pure git mv under diff.renames=false")
+
+        # 24h. Staged growth on >2000L file cannot be masked by reverting working-tree copy + dirty unrelated file
+        moved_py = gf / "moved_big.py"
+        orig_moved = moved_py.read_text(encoding="utf-8")
+        moved_py.write_text(orig_moved + "STAGED_GROWTH_1 = 1\nSTAGED_GROWTH_2 = 2\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(gf), "add", "moved_big.py"], check=True)
+        moved_py.write_text(orig_moved, encoding="utf-8")
+        small_py.write_text("A = 1\nB = 2\nUNRELATED_DIRTY = 1\n", encoding="utf-8")
+        assert_fails_with(run_check(gf), "codebase-deepen", "god-file staged growth masked by unrelated dirty file")
+
+    payload = {"ok": len(failures) == 0, "controls": 30, "failures": failures}
     if JSON_MODE:
         print(json.dumps(payload))
     elif failures:
@@ -1173,7 +1447,7 @@ def run_self_test() -> int:
             print(f"check-docs: self-test error: {f}", file=sys.stderr)
         return 1
     else:
-        print("check-docs: self-test ok (valid + 21 negative/fork/visual controls)")
+        print("check-docs: self-test ok (valid + 29 negative/fork/visual/decisions/god-file controls)")
     return 0 if not failures else 1
 
 

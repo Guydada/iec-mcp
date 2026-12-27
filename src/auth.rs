@@ -42,12 +42,6 @@ pub enum AuthError {
     InvalidTotp(String),
 }
 
-impl AuthError {
-    pub fn is_permanent(&self) -> bool {
-        matches!(self, Self::Permanent(_))
-    }
-}
-
 /// Short-lived IEC Okta OAuth2/OIDC token bundle (matches `py-iec-api` `token.json` schema).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IecToken {
@@ -389,10 +383,9 @@ pub fn extract_okta_authorize_code(html: &str) -> Option<String> {
     let tail = &html[pos..];
     let val_key = if let Some(v) = tail.find("value=\"") {
         (&tail[v + 7..], '"')
-    } else if let Some(v) = tail.find("value='") {
-        (&tail[v + 7..], '\'')
     } else {
-        return None;
+        let v = tail.find("value='")?;
+        (&tail[v + 7..], '\'')
     };
     let end = val_key.0.find(val_key.1)?;
     let raw = &val_key.0[..end];

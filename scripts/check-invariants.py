@@ -89,6 +89,16 @@ def check_private(root: Path) -> tuple[str, str]:
     return "pass", r.stdout.strip()
 
 
+def check_dead_code(root: Path) -> tuple[str, str]:
+    gate = root / "scripts" / "check-dead-code.sh"
+    if not gate.is_file():
+        return "fail", "missing scripts/check-dead-code.sh -> run `aos gates sync`"
+    r = run_cmd(["bash", str(gate), "--root", str(root)])
+    if r.returncode != 0:
+        return "fail", (r.stdout + "\n" + r.stderr).strip()
+    return "pass", r.stdout.strip()
+
+
 def check_makefile_fail_closed(root: Path) -> tuple[str, str]:
     mk = root / "Makefile"
     if not mk.is_file():
@@ -149,7 +159,7 @@ def check_iec_security_posture(root: Path) -> tuple[str, str]:
 
 def selftest_controls(root: Path) -> tuple[str, str]:
     errors: list[str] = []
-    for name in ("check-docs.sh", "check-private.sh"):
+    for name in ("check-docs.sh", "check-private.sh", "check-dead-code.sh"):
         gate = root / "scripts" / name
         if gate.is_file():
             r = run_cmd(["bash", str(gate), "--self-test"])
@@ -176,7 +186,7 @@ def selftest_controls(root: Path) -> tuple[str, str]:
             errors.append("check_iec_security_posture missed derived Debug on IecToken")
     if errors:
         return "fail", "; ".join(errors)
-    return "pass", "self-tests ok (docs, private, syntax, makefile, iec-security-posture negative controls)"
+    return "pass", "self-tests ok (docs, private, dead-code, syntax, makefile, iec-security-posture negative controls)"
 
 
 def main() -> int:
@@ -192,6 +202,7 @@ def main() -> int:
         ("script-syntax", check_script_syntax),
         ("check-docs", check_docs),
         ("check-private", check_private),
+        ("check-dead-code", check_dead_code),
         ("makefile-fail-closed", check_makefile_fail_closed),
         ("iec-security-posture", check_iec_security_posture),
     ]

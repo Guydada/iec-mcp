@@ -25,7 +25,6 @@ const TOKEN_KEEPALIVE_SECS: u64 = 600;
 
 #[derive(Debug, Deserialize)]
 pub struct JsonRpcRequest {
-    #[allow(dead_code)]
     pub jsonrpc: Option<String>,
     #[serde(default)]
     pub id: Option<Value>,

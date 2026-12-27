@@ -7,7 +7,7 @@ Code, tests, module headers (`INVARIANT:`/`WHY:` tags), and `scripts/check-invar
 ```sh
 cargo test --locked
 ./scripts/check-invariants.py && ./scripts/check-invariants.py --self-test
-./scripts/check-docs.sh && ./scripts/check-private.sh
+./scripts/check-docs.sh && ./scripts/check-private.sh && ./scripts/check-dead-code.sh
 ```
 
 ## Non-Automatable Rules
