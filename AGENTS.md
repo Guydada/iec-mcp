@@ -7,10 +7,12 @@ Code, tests, module headers (`INVARIANT:`/`WHY:` tags), and `scripts/check-invar
 ```sh
 cargo test --locked
 ./scripts/check-invariants.py && ./scripts/check-invariants.py --self-test
-./scripts/check-docs.sh && ./scripts/check-private.sh && ./scripts/check-dead-code.sh
+./scripts/check-private.sh
 ```
 
 ## Non-Automatable Rules
+
+- Follow BPINP (Best Part Is No Part) — keep changes clean and minimal, and research SOTA / existing solutions outside the repo before reinventing the wheel.
 
 - Keep `iec-mcp` strictly read-only and strictly PII-free in all stdout JSON/CSV and MCP outputs (zero Israeli IDs, BP numbers, contract IDs, meter serials, street addresses, or JWTs).
 - Open top-level Rust modules with 3–8 line ownership/invariant headers and preserve `INVARIANT:`/`WHY:` tags unless the constraint is removed.

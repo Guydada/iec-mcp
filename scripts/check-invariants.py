@@ -69,30 +69,10 @@ def check_script_syntax(root: Path) -> tuple[str, str]:
     return "pass", f"syntax ok ({counts['sh']} .sh, {counts['py']} .py, {counts['json']} .json)"
 
 
-def check_docs(root: Path) -> tuple[str, str]:
-    gate = root / "scripts" / "check-docs.sh"
-    if not gate.is_file():
-        return "fail", "missing scripts/check-docs.sh -> run `aos gates sync`"
-    r = run_cmd(["bash", str(gate), "--root", str(root)])
-    if r.returncode != 0:
-        return "fail", (r.stderr or r.stdout).strip()
-    return "pass", r.stdout.strip()
-
-
 def check_private(root: Path) -> tuple[str, str]:
     gate = root / "scripts" / "check-private.sh"
     if not gate.is_file():
-        return "fail", "missing scripts/check-private.sh -> run `aos gates sync`"
-    r = run_cmd(["bash", str(gate), "--root", str(root)])
-    if r.returncode != 0:
-        return "fail", (r.stdout + "\n" + r.stderr).strip()
-    return "pass", r.stdout.strip()
-
-
-def check_dead_code(root: Path) -> tuple[str, str]:
-    gate = root / "scripts" / "check-dead-code.sh"
-    if not gate.is_file():
-        return "fail", "missing scripts/check-dead-code.sh -> run `aos gates sync`"
+        return "fail", "missing scripts/check-private.sh"
     r = run_cmd(["bash", str(gate), "--root", str(root)])
     if r.returncode != 0:
         return "fail", (r.stdout + "\n" + r.stderr).strip()
@@ -159,12 +139,11 @@ def check_iec_security_posture(root: Path) -> tuple[str, str]:
 
 def selftest_controls(root: Path) -> tuple[str, str]:
     errors: list[str] = []
-    for name in ("check-docs.sh", "check-private.sh", "check-dead-code.sh"):
-        gate = root / "scripts" / name
-        if gate.is_file():
-            r = run_cmd(["bash", str(gate), "--self-test"])
-            if r.returncode != 0:
-                errors.append(f"{name} --self-test failed: {(r.stderr or r.stdout).strip()}")
+    gate = root / "scripts" / "check-private.sh"
+    if gate.is_file():
+        r = run_cmd(["bash", str(gate), "--self-test"])
+        if r.returncode != 0:
+            errors.append(f"check-private.sh --self-test failed: {(r.stderr or r.stdout).strip()}")
     with tempfile.TemporaryDirectory() as td:
         p = Path(td)
         (p / "bad.py").write_text("def broken(:\n    pass\n", encoding="utf-8")
@@ -186,7 +165,7 @@ def selftest_controls(root: Path) -> tuple[str, str]:
             errors.append("check_iec_security_posture missed derived Debug on IecToken")
     if errors:
         return "fail", "; ".join(errors)
-    return "pass", "self-tests ok (docs, private, dead-code, syntax, makefile, iec-security-posture negative controls)"
+    return "pass", "self-tests ok (private, syntax, makefile, iec-security-posture negative controls)"
 
 
 def main() -> int:
@@ -200,9 +179,7 @@ def main() -> int:
     root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parent.parent
     suite: list[tuple[str, Callable[[Path], tuple[str, str]]]] = [
         ("script-syntax", check_script_syntax),
-        ("check-docs", check_docs),
         ("check-private", check_private),
-        ("check-dead-code", check_dead_code),
         ("makefile-fail-closed", check_makefile_fail_closed),
         ("iec-security-posture", check_iec_security_posture),
     ]

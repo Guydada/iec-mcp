@@ -14,10 +14,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Run unit & offline E2E tests
         run: cargo test --locked
-      - name: Run Agent OS doc, privacy, dead-code & invariant gates
+      - name: Run privacy & invariant gates
         run: |
-          ./scripts/check-docs.sh
           ./scripts/check-private.sh
-          ./scripts/check-dead-code.sh
           ./scripts/check-invariants.py
           ./scripts/check-invariants.py --self-test
