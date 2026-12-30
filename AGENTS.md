@@ -13,6 +13,7 @@ cargo test --locked
 ## Non-Automatable Rules
 
 - Follow BPINP (Best Part Is No Part) — keep changes clean and minimal, and research SOTA / existing solutions outside the repo before reinventing the wheel.
+- **Git:** Work directly on `main` with linear commits (no feature branches, worktrees, or PRs); run the fast gate before pushing.
 
 - Keep `iec-mcp` strictly read-only and strictly PII-free in all stdout JSON/CSV and MCP outputs (zero Israeli IDs, BP numbers, contract IDs, meter serials, street addresses, or JWTs).
 - Open top-level Rust modules with 3–8 line ownership/invariant headers and preserve `INVARIANT:`/`WHY:` tags unless the constraint is removed.
